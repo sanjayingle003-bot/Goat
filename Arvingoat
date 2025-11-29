@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Virtual Numbers — Finland / United States / Canada</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root{--bg:#f6f8fb;--card:#fff;--accent:#2563eb;--muted:#666}
+    body{font-family:Inter,system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);margin:0;padding:18px;color:#111}
+    header{display:flex;gap:12px;align-items:center;margin-bottom:18px}
+    header img{height:48px;border-radius:8px;object-fit:cover}
+    h1{font-size:20px;margin:0}
+    .subtitle{color:var(--muted);font-size:13px}
+    .grid{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}
+    .card{background:var(--card);padding:14px;border-radius:10px;box-shadow:0 6px 18px rgba(16,24,40,0.06);min-width:220px;cursor:pointer;border:1px solid #e6eefc}
+    .card:hover{box-shadow:0 10px 24px rgba(16,24,40,0.08)}
+    .country-name{font-weight:700}
+    .muted{color:var(--muted);font-size:13px;margin-top:6px}
+    .back{display:inline-block;margin-bottom:12px;color:var(--accent);cursor:pointer}
+    #numbersList .numberItem{padding:12px;border-radius:8px;border:1px solid #e9eef6;margin-bottom:8px;background:#fff;cursor:pointer}
+    #otpCard{background:#fff;padding:12px;border-radius:10px;border:1px solid #dbeafe}
+    button{background:var(--accent);color:#fff;border:none;padding:10px 12px;border-radius:8px;cursor:pointer}
+    button.secondary{background:#efefef;color:#111}
+    .status{font-size:13px;color:var(--muted);margin-top:8px}
+  </style>
+</head>
+<body>
+  <header>
+    <!-- Uploaded image path provided by you (keeps local path as requested) -->
+    <img src="/mnt/data/AC975AE7-1C95-4592-8D0B-8B717E2B4985.jpeg" alt="logo">
+    <div>
+      <h1>Virtual Numbers (Free)</h1>
+      <div class="subtitle">Countries: Finland · United States · Canada</div>
+    </div>
+  </header>
+
+  <!-- Home / Countries Page -->
+  <div id="page-countries">
+    <div class="grid" id="countriesGrid">
+      <!-- Countries will be injected here -->
+    </div>
+  </div>
+
+  <!-- Numbers list page -->
+  <div id="page-numbers" style="display:none">
+    <div class="back" id="backToCountries">← Back to countries</div>
+    <h2 id="numbersTitle"></h2>
+    <div class="muted">Click a number to view details & request OTP</div>
+    <div style="margin-top:12px" id="numbersList"></div>
+  </div>
+
+  <!-- Number detail page -->
+  <div id="page-detail" style="display:none">
+    <div class="back" id="backToNumbers">← Back to numbers</div>
+    <h2 id="detailNumber">+1 650-555-0012</h2>
+    <div class="muted" id="detailCountry">Country: United States</div>
+
+    <div style="margin-top:14px" id="otpCard" class="card">
+      <div style="display:flex;gap:10px;align-items:center">
+        <button id="startOtpBtn">Request OTP</button>
+        <button id="stopPollBtn" class="secondary" style="display:none">Stop</button>
+        <div style="flex:1"></div>
+        <div id="statusText" class="status">Idle</div>
+      </div>
+
+      <div id="otpResult" style="margin-top:12px;display:none">
+        <div style="font-size:13px;color:var(--muted)">Number</div>
+        <div id="resNumber" style="font-weight:700;margin-top:6px"></div>
+
+        <div style="font-size:13px;color:var(--muted);margin-top:10px">OTP</div>
+        <div id="resOtp" style="font-size:20px;font-weight:800;margin-top:6px"></div>
+
+        <div style="font-size:12px;color:var(--muted);margin-top:8px">Received at: <span id="resTime">—</span></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/*
+  Single-file website (no server). Replace START_WEBHOOK and POLL_WEBHOOK with your Make.com webhooks.
+  Flow:
+    - Countries page shows available countries
+    - Click country -> load numbers for that country (fetch from NUMBERS_API_URL or use sample list)
+    - Click number -> open detail page
+    - Click Request OTP -> POST to START_WEBHOOK with JSON { number: "+1..." }
+      - If response contains {status: "ok", otp: "..."} -> show OTP
+      - Otherwise begin polling POLL_WEBHOOK?number=... every POLL_INTERVAL ms until otp found
+    - Replace NUMBERS_API_URL if you want to fetch numbers from Airtable or your own endpoint.
+*/
+
+// ---------- CONFIG (replace these) ----------
+const START_WEBHOOK = "REPLACE_WITH_YOUR_MAKE_START_WEBHOOK_URL"; // POST { number: "+1..." }
+const POLL_WEBHOOK  = "REPLACE_WITH_YOUR_MAKE_POLL_ENDPOINT_URL";  // GET ?number=+1...
+const NUMBERS_API_URL = null; // If null, sample numbers below will be used. If you have an API: '?country=US' should be supported.
+const POLL_INTERVAL = 4000; // ms
+// ------------------------------------------------
+
+// Countries we expose
+const COUNTRIES = [
+  { key: "FIN", name: "Finland", code: "FI" },
+  { key: "USA", name: "United States", code: "US" },
+  { key: "CAN", name: "Canada", code: "CA" }
+];
+
+// Sample numbers (used when NUMBERS_API_URL == null). Replace these or provide your API.
+const SAMPLE_NUMBERS = {
+  "FI": [
+    "+358 40 123 4567",
+    "+358 50 987 6543",
+    "+358 44 555 0011"
+  ],
+  "US": [
+    "+1 650-555-0012",
+    "+1 415-555-0123",
+    "+1 212-555-0111"
+  ],
+  "CA": [
+    "+1 416-555-0199",
+    "+1 604-555-0133",
+    "+1 647-555-0188"
+  ]
+};
+
+// Simple router / UI helpers
+const el = id => document.getElementById(id);
+let currentCountry = null;
+let currentNumber = null;
+let pollTimer = null;
+
+// initialize countries list
+function renderCountries() {
+  const grid = el('countriesGrid');
+  grid.innerHTML = '';
+  COUNTRIES.forEach(c => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="country-name">${c.name}</div><div class="muted">Click to view numbers</div>`;
+    card.onclick = () => openNumbers(c);
+    grid.appendChild(card);
+  });
+}
+
+// open numbers page for a country
+async function openNumbers(country) {
+  currentCountry = country;
+  document.getElementById('page-countries').style.display = 'none';
+  document.getElementById('page-detail').style.display = 'none';
+  document.getElementById('page-numbers').style.display = 'block';
+  el('numbersTitle').textContent = country.name + " — Available Numbers";
+
+  // fetch numbers from API if configured
+  let numbers = [];
+  if (NUMBERS_API_URL) {
+    try {
+      const url = new URL(NUMBERS_API_URL);
+      url.searchParams.set('country', country.code);
+      const r = await fetch(url.toString());
+      numbers = await r.json(); // expected: array of number strings or objects {number:..}
+      // normalize if necessary
+      numbers = numbers.map(x => typeof x === 'string' ? x : (x.number || x.virtual_number || x.phone || ''));
+    } catch (e) {
+      console.warn('Numbers fetch error, falling back to sample', e);
+      numbers = SAMPLE_NUMBERS[country.code] || [];
+    }
+  } else {
+    numbers = SAMPLE_NUMBERS[country.code] || [];
+  }
+
+  const list = el('numbersList');
+  list.innerHTML = '';
+  if (!numbers.length) {
+    list.innerHTML = '<div class="muted">No numbers available right now.</div>';
+    return;
+  }
+  numbers.forEach(n => {
+    const div = document.createElement('div');
+    div.className = 'numberItem';
+    div.textContent = n;
+    div.onclick = () => openDetail(n, country);
+    list.appendChild(div);
+  });
+}
+
+// open detail page for a number
+function openDetail(number, country) {
+  currentNumber = number;
+  document.getElementById('page-numbers').style.display = 'none';
+  document.getElementById('page-detail').style.display = 'block';
+  el('detailNumber').textContent = number;
+  el('detailCountry').textContent = 'Country: ' + country.name;
+  el('resNumber').textContent = number;
+  el('resOtp').textContent = '—';
+  el('resTime').textContent = '—';
+  el('otpResult').style.display = 'none';
+  setStatus('Idle', '#666');
+  el('stopPollBtn').style.display = 'none';
+  // stop any previous polling
+  stopPolling();
+}
+
+// start OTP request
+async function startOtpRequest() {
+  if (!currentNumber) return alert('No number selected');
+  if (!START_WEBHOOK || START_WEBHOOK.includes('REPLACE_WITH')) {
+    alert('Please replace START_WEBHOOK in the code with your Make.com start webhook URL.');
+    return;
+  }
+
+  setStatus('Requesting OTP from server...', '#2563eb');
+
+  try {
+    const resp = await fetch(START_WEBHOOK, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ number: currentNumber })
+    });
+    const data = await resp.json();
+
+    if (data && data.status === 'ok' && data.otp) {
+      showOtp(data.otp);
+      setStatus('OTP received.', 'green');
+      return;
+    } else {
+      // start polling
+      setStatus('No OTP yet. Polling...', '#2563eb');
+      el('stopPollBtn').style.display = 'inline-block';
+      startPolling();
+    }
+  } catch (e) {
+    console.error(e);
+    setStatus('Request failed: ' + (e.message||e), 'red');
+  }
+}
+
+// polling loop (calls POLL_WEBHOOK)
+function startPolling() {
+  if (!POLL_WEBHOOK || POLL_WEBHOOK.includes('REPLACE_WITH')) {
+    alert('Please replace POLL_WEBHOOK in the code with your Make.com poll webhook URL.');
+    return;
+  }
+  if (pollTimer) return;
+  pollTimer = setInterval(async () => {
+    try {
+      const u = new URL(POLL_WEBHOOK);
+      u.searchParams.set('number', currentNumber);
+      const r = await fetch(u.toString(), { method: 'GET' });
+      if (!r.ok) {
+        console.warn('poll non-ok', r.status);
+        return;
+      }
+      const j = await r.json();
+      if (j && j.status === 'ok' && j.otp) {
+        showOtp(j.otp);
+        setStatus('OTP received.', 'green');
+        stopPolling();
+      } else {
+        setStatus('Waiting for SMS...', '#2563eb');
+      }
+    } catch (err) {
+      console.error('poll error', err);
+      setStatus('Polling error', 'red');
+    }
+  }, POLL_INTERVAL);
+}
+
+// stop polling
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+    el('stopPollBtn').style.display = 'none';
+  }
+}
+
+// show OTP in UI
+function showOtp(otp) {
+  el('resOtp').textContent = otp;
+  el('resTime').textContent = new Date().toLocaleString();
+  el('otpResult').style.display = 'block';
+}
+
+// set status text
+function setStatus(text, color) {
+  const s = el('statusText');
+  s.textContent = text;
+  s.style.color = color || '#333';
+}
+
+// back buttons
+el('backToCountries').onclick = () => {
+  stopPolling();
+  document.getElementById('page-countries').style.display = 'block';
+  document.getElementById('page-numbers').style.display = 'none';
+  document.getElementById('page-detail').style.display = 'none';
+};
+el('backToNumbers').onclick = () => {
+  stopPolling();
+  document.getElementById('page-countries').style.display = 'none';
+  document.getElementById('page-numbers').style.display = 'block';
+  document.getElementById('page-detail').style.display = 'none';
+};
+
+// button handlers
+el('startOtpBtn').addEventListener('click', startOtpRequest);
+el('stopPollBtn').addEventListener('click', () => { stopPolling(); setStatus('Polling stopped', '#666'); });
+
+// initial render
+renderCountries();
+</script>
+</body>
+</html>
